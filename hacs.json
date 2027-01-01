@@ -1,6 +1,7 @@
 {
   "name": "MET Alerts Hungary",
   "country": ["HU"],
+  "homeassistant": "2024.11.0",
   "domains": ["met_alerts_hu"],
   "render_readme": "true",
   "iot_class": ["Assumed State", "Cloud Polling"] 

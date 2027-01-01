@@ -1,0 +1,47 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Meteo Alert Hungary",
+        "description": "Válassz járást, vármegyét vagy mindkettőt.",
+        "data": {
+          "region_id": "Járás",
+          "county_id": "Vármegye",
+          "lang": "A riasztások nyelve"
+        },
+        "data_description": {
+          "region_id": "Az érvényben lévő veszélyjelzéseket mutatja.",
+          "county_id": "A következő 12–24 órára előre jelzett veszélyes időjárási eseményeket mutatja."
+        }
+      },
+      "reconfigure": {
+        "title": "Beállítások módosítása",
+        "description": "Válassz járást, vármegyét vagy mindkettőt.",
+        "data": {
+          "region_id": "Járás",
+          "county_id": "Vármegye",
+          "lang": "A riasztások nyelve"
+        },
+        "data_description": {
+          "region_id": "Az érvényben lévő veszélyjelzéseket mutatja.",
+          "county_id": "A következő 12–24 órára előre jelzett veszélyes időjárási eseményeket mutatja."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Nem sikerült csatlakozni a met.hu oldalhoz",
+      "no_area": "Válassz járást vagy vármegyét"
+    },
+    "abort": {
+      "already_configured": "Ez a terület már be van állítva",
+      "reconfigure_successful": "A beállítások elmentve",
+      "unknown_area": "A met.hu oldalon nincs ilyen terület"
+    }
+  },
+  "issues": {
+    "yaml_import_unknown_area": {
+      "title": "A(z) {name} szenzor nem importálható",
+      "description": "A configuration.yaml fájlban lévő `{name}` szenzor region_id értéke `{region_id}`, county_id értéke `{county_id}`. Ezekhez nem tartozik terület a met.hu oldalon. Töröld a configuration.yaml fájlból, indítsd újra a Home Assistantot, és add hozzá az integrációt a felületen."
+    }
+  }
+}

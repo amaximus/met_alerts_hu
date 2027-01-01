@@ -18,37 +18,24 @@ The sensor will also report in attributes the values of all other meteo alerts a
 The easiest way to install it is through [HACS (Home Assistant Community Store)](https://github.com/hacs/integration),
 search for <i>MET Alerts Hungary</i> in the Integrations.<br />
 
-#### Configuration:
-Define sensor with the following configuration parameters:<br />
+#### Configuration
+Go to Settings > Devices & services > Add integration, and search for <i>Meteo Alert Hungary</i>.
 
----
-| Name | Optional | `Default` | Description |
-| :---- | :---- | :------- | :----------- |
-| name | **Y** | `met_alerts_hu` | name of the sensor |
-| region_id | **Y** | `` | region identifier |
-| county_id | **Y** | `` | county identifier |
-| lang | **Y** | `hu` | language tag |
----
+| Setting | Default | Description |
+| :---- | :------- | :----------- |
+| District | | Budapest or a district, to report its current weather alerts |
+| County | | county, to report its special meteo conditions, e.g. forecasts for the next 12-24 hours |
+| Language of the alerts | `hu` | met.hu supports `hu` and `en` |
 
-region_id can be found as kt value in the URL when hovering on the region at [MET Vészjelzés](https://www.met.hu/idojaras/veszelyjelzes/index.php). When set it will report the current weather alerts.
-
-county_id can be found as serial value of the county when counties are sorted alphabetically (1: reserved, 2: Baranya;...; 20: Zala). When set it will report the special meteo conditions e.g. forecasts from next 12-24 hours.
-
-Language tag should follow [IANA subtag registry](https://www.iana.org/assignments/language-subtag-registry/language-subtag-registry). met.hu currently supports only `hu` and `en`.
-
-If you don't want to combine the two (weather alerts and forecasts) but still want to have both information, define two sensors, one with region_id set and one with county_id set.
+At least one of the district and the county is needed. If you don't want to combine the two but still want to have both,
+add the integration twice, once with a district and once with a county. The settings can be changed later with the
+Reconfigure option of the integration.
 
 ![Meteo alerts attributes](https://raw.githubusercontent.com/amaximus/met_alerts_hu/main/met_alerts_attrs.png)
 
-#### Example
-```
-sensor:
-  - platform: met_alerts_hu
-    name: 'MET alerts'
-    region_id: 101 # Budapest
-    county_id: 13 # Pest county
-    lang: hu
-```
+#### Migrating from YAML
+Sensors defined in `configuration.yaml` are imported automatically, keeping their names. Once imported, remove them from
+`configuration.yaml`.
 
 #### Lovelace UI
 The following example displays the dominant alert and makes use of the non-standard custom button card (thus needs to be installed first via HACS->Frontend):

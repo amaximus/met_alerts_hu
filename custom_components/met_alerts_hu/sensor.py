@@ -1,219 +1,158 @@
-import logging
-import re
+"""Sensor for MET Alerts Hungary."""
+
+from typing import Any
+
 import voluptuous as vol
-import aiohttp
-from datetime import datetime
-from datetime import timedelta
+from homeassistant.components.sensor import PLATFORM_SCHEMA, SensorEntity
+from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.const import CONF_NAME
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
-from homeassistant.components.sensor import PLATFORM_SCHEMA
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity import Entity
-from homeassistant.helpers.discovery import async_load_platform
-from homeassistant.util import dt as dt_util
+from .const import (
+    ATTRIBUTION,
+    CONF_COUNTY,
+    CONF_LANG,
+    CONF_REGION,
+    DEFAULT_COUNTY,
+    DEFAULT_ICON,
+    DEFAULT_LANG,
+    DEFAULT_NAME,
+    DEFAULT_REGION,
+    DOMAIN,
+    ICONS,
+)
+from .coordinator import METAlertConfigEntry, METAlertCoordinator
 
-REQUIREMENTS = [ ]
-
-_LOGGER = logging.getLogger(__name__)
-
-CONF_ATTRIBUTION = "Data provided by met.hu"
-CONF_COUNTY = 'county_id'
-CONF_LANG = 'lang'
-CONF_NAME = 'name'
-CONF_REGION = 'region_id'
-
-BASE_URL = 'https://www.met.hu/idojaras/veszelyjelzes/hover.php?id='
-
-DEFAULT_COUNTY = ''
-DEFAULT_ICON = 'mdi:weather-lightning-rainy'
-DEFAULT_LANG = 'hu'
-DEFAULT_NAME = 'MET Alerts HU'
-DEFAULT_REGION = ''
-
-HTTP_TIMEOUT = 30 # seconds
-# After this long without an answer the last known alerts are considered outdated
-KEEP_ON_FAILURE = timedelta(hours=1)
-SCAN_INTERVAL = timedelta(minutes=20)
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
-    vol.Optional(CONF_COUNTY, default=DEFAULT_COUNTY): cv.string,
-    vol.Optional(CONF_LANG, default=DEFAULT_LANG): cv.string,
-    vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-    vol.Optional(CONF_REGION, default=DEFAULT_REGION): cv.string,
-})
-
-def _get_icon(argument):
-    switcher = {
-      "Zivatar": "mdi:weather-lightning-rainy",
-      "Thunderstorm": "mdi:weather-lightning-rainy",
-      "Felhőszakadás": "mdi:weather-pouring",
-      "Torrential rain": "mdi:weather-pouring",
-      "Széllökés": "mdi:weather-windy",
-      "Wind Gust": "mdi:weather-windy",
-      "Ónos eső": "mdi:weather-snowy-rainy",
-      "Freezing rain": "mdi:weather-snowy-rainy",
-      "Hófúvás": "mdi:weather-snowy-heavy",
-      "Blowing snow": "mdi:weather-snowy-heavy",
-      "Eső": "mdi:water-alert",
-      "Rain": "mdi:water-alert",
-      "Havazás": "mdi:snowflake",
-      "Snowfall": "mdi:snowflake",
-      "Extrém hideg": "mdi:snowflake-alert",
-      "Low temperature": "mdi:snowflake-alert",
-      "Hőség": "mdi:weather-sunny-alert",
-      "Magas középhőmérséklet": "mdi:weather-sunny-alert",
-      "High temperature": "mdi:weather-sunny-alert",
-      "Tartós, sűrű köd": "mdi:weather-fog",
-      "Dense fog": "mdi:weather-fog",
+PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
+    {
+        vol.Optional(CONF_COUNTY, default=DEFAULT_COUNTY): cv.string,
+        vol.Optional(CONF_LANG, default=DEFAULT_LANG): cv.string,
+        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        vol.Optional(CONF_REGION, default=DEFAULT_REGION): cv.string,
     }
-    return switcher.get(argument)
+)
 
-async def async_setup_platform(hass, config, async_add_devices, discovery_info=None):
-    name = config.get(CONF_NAME)
-    lang = config.get(CONF_LANG)
-    region_id = config.get(CONF_REGION)
-    county_id = config.get(CONF_COUNTY)
 
-    async_add_devices(
-        [METAlertHUSensor(hass, name, lang, region_id, county_id )],update_before_add=True)
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Import the YAML configuration into a config entry."""
+    keys = (CONF_NAME, CONF_REGION, CONF_COUNTY, CONF_LANG)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={key: config[key] for key in keys},
+    )
+    if (
+        result["type"] is FlowResultType.ABORT
+        and result["reason"] != "already_configured"
+    ):
+        async_create_issue(
+            hass,
+            DOMAIN,
+            f"yaml_import_{slugify(config[CONF_NAME])}",
+            is_fixable=False,
+            severity=IssueSeverity.ERROR,
+            translation_key="yaml_import_unknown_area",
+            translation_placeholders={
+                "name": config[CONF_NAME],
+                "region_id": config[CONF_REGION] or "-",
+                "county_id": config[CONF_COUNTY] or "-",
+            },
+        )
+        return
+    async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": "Meteo Alert Hungary",
+        },
+        breaks_in_ha_version=None,
+    )
 
-class METAlertError(Exception):
-    """met.hu could not be read."""
 
-async def _async_fetch(session, url):
-    try:
-      async with session.get(url, timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT)) as response:
-        rsp = await response.text()
-    except (aiohttp.ClientError, TimeoutError, UnicodeDecodeError) as err:
-      raise METAlertError("Error connecting to met.hu: " + repr(err)) from err
-    if response.status != 200:
-      raise METAlertError("met.hu answered with status " + str(response.status))
-    # Every valid answer has this table, also when there are no alerts
-    if "class='stbl'" not in rsp:
-      raise METAlertError("Unexpected answer from met.hu")
-    return rsp
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: METAlertConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up the sensor of an area."""
+    async_add_entities([METAlertSensor(entry.runtime_data)])
 
-def _parse(rsp):
-    """Collect the alerts, each type once with its highest level."""
-    levels = {}
-    lines = rsp.split("\n")
-    td_lines = [line for line in lines if "<td class=" in line]
 
-    for i in range(len(td_lines)//3):
-      a_type = re.sub(r'<.*?>','',td_lines[i*3+2]).strip()
-      m = re.search(r'w(\d)\.gif',td_lines[i*3+1])
-      a_lvl = int(m.group(1)) if m is not None else 0
-      levels[a_type] = max(a_lvl, levels.get(a_type, 0))
+class METAlertSensor(CoordinatorEntity[METAlertCoordinator], SensorEntity):
+    """The highest alert level, with all alerts as attributes."""
 
-    issued = [line for line in lines if ">Kiadva: " in line]
-    if len(issued) > 0:
-      last_upd = re.sub(r'<.*?>|\(.*?\)|\[w[ab][eh]x\]|Kiadva:','',issued[0]).strip()
-    else:
-      last_upd = datetime.now().strftime("%Y-%m-%d %H:%M")
+    _attr_has_entity_name = True
+    _attr_name = None
 
-    return {
-      "alerts": [
-        {"level": str(lvl), "type": a_type, "icon": _get_icon(a_type) or DEFAULT_ICON}
-        for a_type, lvl in levels.items()
-      ],
-      "nr_of_alerts": str(len(levels)),
-      "updated": last_upd,
-      "successful_poll": "true",
-    }
-
-async def async_get_mdata(self):
-    rsp = ''
-    id1 = 'wahx'
-    id2 = 'wbhx'
-
-    if self._lang.lower() == 'en':
-      id1 = 'waex'
-      id2 = 'wbex'
-
-    if len(self._region_id) != 0:
-      rsp += await _async_fetch(self._session, BASE_URL + id1 + '&kod=' + self._region_id) + "\n"
-
-    if len(self._county_id) != 0:
-      rsp += await _async_fetch(self._session, BASE_URL + id2 + '&kod=' + self._county_id)
-
-    mdata = _parse(rsp)
-    _LOGGER.debug(mdata)
-    return mdata
-
-class METAlertHUSensor(Entity):
-
-    def __init__(self, hass, name, lang, region_id, county_id):
+    def __init__(self, coordinator: METAlertCoordinator) -> None:
         """Initialize the sensor."""
-        self._hass = hass
-        self._name = name
-        self._lang = lang
-        self._region_id = region_id
-        self._county_id = county_id
-        self._state = None
-        self._mdata = {}
-        self._last_success = None
-        self._attr_available = False
-        self._icon = DEFAULT_ICON
-        self._session = async_get_clientsession(hass)
+        super().__init__(coordinator)
+        entry = coordinator.config_entry
+        self._attr_unique_id = entry.entry_id
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=entry.data[CONF_NAME],
+            manufacturer="HungaroMet",
+            entry_type=DeviceEntryType.SERVICE,
+        )
 
     @property
-    def extra_state_attributes(self):
-        attr = {}
-        dominant_value = 0
-
-        if 'alerts' in self._mdata:
-            attr["alerts"] = self._mdata.get('alerts')
-
-            for item in self._mdata['alerts']:
-                val = item.get('level')
-                if int(val) > dominant_value:
-                    attr["dominant_met_alert_value"] = int(val)
-                    attr["dominant_met_alert"] = item.get('type')
-                    dominant_value = int(val)
-            attr["updated"] = self._mdata.get('updated')
-            attr["nr_of_alerts"] = self._mdata.get('nr_of_alerts')
-        else:
-            _LOGGER.debug("no alerts")
-        attr["successful_poll"] = self._mdata.get('successful_poll')
-        attr["provider"] = CONF_ATTRIBUTION
-        return attr
-
-    async def async_update(self):
-        dominant_value = 0
-
-        try:
-            self._mdata = await async_get_mdata(self)
-        except METAlertError as err:
-            # Do not report 0 here: that would mean that there are no alerts
-            keep = self._last_success is not None and \
-                   dt_util.utcnow() - self._last_success < KEEP_ON_FAILURE
-            if self._attr_available and not keep:
-                _LOGGER.warning("No alerts available: %s", err)
-            self._attr_available = keep
-            self._mdata = {**self._mdata, "successful_poll": "false"}
-            return self._state
-
-        self._last_success = dt_util.utcnow()
-        self._attr_available = True
-        if 'alerts' in self._mdata:
-            for item in self._mdata['alerts']:
-                val = item.get('level')
-                if int(val) > dominant_value:
-                    dominant_value = int(val)
-                    self._icon = _get_icon(item.get('type'))
-                    if self._icon is None:
-                       self._icon = DEFAULT_ICON
-
-        self._state = dominant_value
-        return self._state
+    def _dominant(self) -> str | None:
+        """Return the alert with the highest level, the first one if several."""
+        levels = self.coordinator.data.alerts.levels
+        return max(levels, key=levels.__getitem__) if any(levels.values()) else None
 
     @property
-    def name(self):
-        return self._name
+    def native_value(self) -> int:
+        """Return the highest level, 0 when there are no alerts."""
+        return max(self.coordinator.data.alerts.levels.values(), default=0)
 
     @property
-    def state(self):
-        return self._state
+    def icon(self) -> str:
+        """Return the icon of the dominant alert."""
+        return ICONS.get(self._dominant or "", DEFAULT_ICON)
 
     @property
-    def icon(self):
-        return self._icon
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the attributes, in the format existing cards rely on."""
+        data = self.coordinator.data
+        attributes: dict[str, Any] = {
+            "alerts": [
+                {
+                    "level": str(level),
+                    "type": name,
+                    "icon": ICONS.get(name, DEFAULT_ICON),
+                }
+                for name, level in data.alerts.levels.items()
+            ]
+        }
+        if dominant := self._dominant:
+            attributes["dominant_met_alert_value"] = self.native_value
+            attributes["dominant_met_alert"] = dominant
+        attributes["updated"] = data.alerts.issued or data.last_success.strftime(
+            "%Y-%m-%d %H:%M"
+        )
+        attributes["nr_of_alerts"] = str(len(data.alerts.levels))
+        attributes["successful_poll"] = str(data.successful).lower()
+        attributes["provider"] = ATTRIBUTION
+        return attributes
