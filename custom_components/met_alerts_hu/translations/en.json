@@ -1,0 +1,47 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Meteo Alert Hungary",
+        "description": "Choose a district, a county or both.",
+        "data": {
+          "region_id": "District",
+          "county_id": "County",
+          "lang": "Language of the alerts"
+        },
+        "data_description": {
+          "region_id": "Reports the weather alerts in effect.",
+          "county_id": "Reports the special meteo conditions forecast for the next 12-24 hours."
+        }
+      },
+      "reconfigure": {
+        "title": "Change settings",
+        "description": "Choose a district, a county or both.",
+        "data": {
+          "region_id": "District",
+          "county_id": "County",
+          "lang": "Language of the alerts"
+        },
+        "data_description": {
+          "region_id": "Reports the weather alerts in effect.",
+          "county_id": "Reports the special meteo conditions forecast for the next 12-24 hours."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to met.hu",
+      "no_area": "Choose a district or a county"
+    },
+    "abort": {
+      "already_configured": "This area is already configured",
+      "reconfigure_successful": "Settings saved",
+      "unknown_area": "met.hu has no such area"
+    }
+  },
+  "issues": {
+    "yaml_import_unknown_area": {
+      "title": "The sensor {name} could not be imported",
+      "description": "The sensor `{name}` in configuration.yaml has the region_id `{region_id}` and the county_id `{county_id}`, which do not select an area of met.hu. Remove it from configuration.yaml, restart Home Assistant and add the integration from the UI."
+    }
+  }
+}

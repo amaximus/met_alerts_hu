@@ -1,11 +1,15 @@
 {
   "domain": "met_alerts_hu",
   "name": "Meteo Alert Hungary",
-  "documentation": "https://github.com/amaximus/met_alerts_hu",
-  "issue_tracker": "https://github.com/amaximus/met_alerts_hu/issues",
-  "version": "2.6.2",
+  "codeowners": [
+    "@amaximus"
+  ],
+  "config_flow": true,
   "dependencies": [],
-  "codeowners": ["@amaximus"],
+  "documentation": "https://github.com/amaximus/met_alerts_hu",
+  "integration_type": "service",
   "iot_class": "cloud_polling",
-  "requirements": []
+  "issue_tracker": "https://github.com/amaximus/met_alerts_hu/issues",
+  "requirements": [],
+  "version": "2.6.2"
 }
