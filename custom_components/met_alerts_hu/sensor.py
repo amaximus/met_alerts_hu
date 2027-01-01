@@ -1,4 +1,3 @@
-import json
 import logging
 import re
 import voluptuous as vol
@@ -11,6 +10,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.discovery import async_load_platform
+from homeassistant.util import dt as dt_util
 
 REQUIREMENTS = [ ]
 
@@ -22,12 +22,17 @@ CONF_LANG = 'lang'
 CONF_NAME = 'name'
 CONF_REGION = 'region_id'
 
+BASE_URL = 'https://www.met.hu/idojaras/veszelyjelzes/hover.php?id='
+
 DEFAULT_COUNTY = ''
 DEFAULT_ICON = 'mdi:weather-lightning-rainy'
 DEFAULT_LANG = 'hu'
 DEFAULT_NAME = 'MET Alerts HU'
 DEFAULT_REGION = ''
 
+HTTP_TIMEOUT = 30 # seconds
+# After this long without an answer the last known alerts are considered outdated
+KEEP_ON_FAILURE = timedelta(hours=1)
 SCAN_INTERVAL = timedelta(minutes=20)
 PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
     vol.Optional(CONF_COUNTY, default=DEFAULT_COUNTY): cv.string,
@@ -62,10 +67,6 @@ def _get_icon(argument):
     }
     return switcher.get(argument)
 
-def _match_line(my_string, matchthis):
-    matched_line = [line for line in my_string.split('\n') if matchthis in line]
-    return matched_line
-
 async def async_setup_platform(hass, config, async_add_devices, discovery_info=None):
     name = config.get(CONF_NAME)
     lang = config.get(CONF_LANG)
@@ -75,95 +76,68 @@ async def async_setup_platform(hass, config, async_add_devices, discovery_info=N
     async_add_devices(
         [METAlertHUSensor(hass, name, lang, region_id, county_id )],update_before_add=True)
 
+class METAlertError(Exception):
+    """met.hu could not be read."""
+
+async def _async_fetch(session, url):
+    try:
+      async with session.get(url, timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT)) as response:
+        rsp = await response.text()
+    except (aiohttp.ClientError, TimeoutError, UnicodeDecodeError) as err:
+      raise METAlertError("Error connecting to met.hu: " + repr(err)) from err
+    if response.status != 200:
+      raise METAlertError("met.hu answered with status " + str(response.status))
+    # Every valid answer has this table, also when there are no alerts
+    if "class='stbl'" not in rsp:
+      raise METAlertError("Unexpected answer from met.hu")
+    return rsp
+
+def _parse(rsp):
+    """Collect the alerts, each type once with its highest level."""
+    levels = {}
+    lines = rsp.split("\n")
+    td_lines = [line for line in lines if "<td class=" in line]
+
+    for i in range(len(td_lines)//3):
+      a_type = re.sub(r'<.*?>','',td_lines[i*3+2]).strip()
+      m = re.search(r'w(\d)\.gif',td_lines[i*3+1])
+      a_lvl = int(m.group(1)) if m is not None else 0
+      levels[a_type] = max(a_lvl, levels.get(a_type, 0))
+
+    issued = [line for line in lines if ">Kiadva: " in line]
+    if len(issued) > 0:
+      last_upd = re.sub(r'<.*?>|\(.*?\)|\[w[ab][eh]x\]|Kiadva:','',issued[0]).strip()
+    else:
+      last_upd = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    return {
+      "alerts": [
+        {"level": str(lvl), "type": a_type, "icon": _get_icon(a_type) or DEFAULT_ICON}
+        for a_type, lvl in levels.items()
+      ],
+      "nr_of_alerts": str(len(levels)),
+      "updated": last_upd,
+      "successful_poll": "true",
+    }
+
 async def async_get_mdata(self):
-    mjson = {}
-    ff_json = "{\"alerts\": ["
-    a_dict = dict()
     rsp = ''
-    rsp1 = ''
     id1 = 'wahx'
     id2 = 'wbhx'
-    successful_poll = "true"
 
     if self._lang.lower() == 'en':
       id1 = 'waex'
       id2 = 'wbex'
 
     if len(self._region_id) != 0:
-      url = 'https://www.met.hu/idojaras/veszelyjelzes/hover.php?id=' + id1 + '&kod=' + self._region_id
-      try:
-        async with self._session.get(url) as response:
-          rsp = await response.text()
-        if response.status != 200:
-          rsp = ""
-          successful_poll = "false"
-      except(aiohttp.client_exceptions.ClientConnectorError):
-        rsp = ""
-        successful_poll = "false"
+      rsp += await _async_fetch(self._session, BASE_URL + id1 + '&kod=' + self._region_id) + "\n"
 
     if len(self._county_id) != 0:
-      url = 'https://www.met.hu/idojaras/veszelyjelzes/hover.php?id=' + id2 + '&kod=' + self._county_id
-      try:
-        async with self._session.get(url) as response:
-          rsp1 = await response.text()
-        if response.status != 200:
-          rsp1 = ""
-          successful_poll = "false"
-      except(aiohttp.client_exceptions.ClientConnectorError):
-        rsp1 = ""
-        successful_poll = "false"
+      rsp += await _async_fetch(self._session, BASE_URL + id2 + '&kod=' + self._county_id)
 
-    lines = rsp.split("\n") + rsp1.split("\n")
-    if len(lines) > 0:
-      td_lines = [line for line in lines if "<td class=" in line]
-      j = 0 # number of duplicated alerts
-
-      for i in range(int((len(td_lines))/3)):
-        a_type = re.sub(r'<.*?>','',td_lines[i*3+2]).strip()
-        m = re.search(r'(w\d\.gif)',td_lines[i*3+1])
-        if m != None:
-          a_lvl = m.group(0).replace('w','').replace('.gif','')
-        else:
-          a_lvl = '0'
-        if not a_type in a_dict:
-          a_dict[a_type] = a_lvl
-          ico = _get_icon(a_type)
-          if ico is None:
-            ico = DEFAULT_ICON
-          ff_json += "{\"level\":\"" + a_lvl + \
-                     "\",\"type\":\"" + a_type + \
-                     "\",\"icon\":\"" + ico + "\"}"
-          if i != len(td_lines)/3-1:
-            ff_json += ","
-        else:
-          j += 1
-        _LOGGER.debug(str(i) + "/" + str(j) + ": " + a_type + ": " + a_lvl)
-      ff_json += "],\"nr_of_alerts\":\"" + str(int(len(td_lines)/3) - j) + "\""
-
-      td_lines = [line for line in lines if ">Kiadva: " in line]
-      if len(td_lines) > 0:
-        last_upd1 = re.sub(r'<.*?>','',td_lines[0]).strip()
-        last_upd = re.sub(r'(\(.*?\))','',last_upd1) \
-                  .replace('[wbex]','') \
-                  .replace('[wbhx]','') \
-                  .replace('[waex]','') \
-                  .replace('[wahx]','') \
-                  .replace("Kiadva: ",'')
-      else:
-        now = datetime.now()
-        last_upd = now.strftime("%Y-%m-%d %H:%M")
-    else:
-      ffjson += "]"
-      now = datetime.now()
-      last_upd = now.strftime("%Y-%m-%d %H:%M")
-
-    ff_json += ",\"updated\":\"" + last_upd + "\",\"successful_poll\":\"" + successful_poll + "\"}"
-    ff_json_final = ff_json.replace('},]','}]')
-    _LOGGER.debug(ff_json_final)
-
-    mjson = json.loads(ff_json_final)
-
-    return mjson
+    mdata = _parse(rsp)
+    _LOGGER.debug(mdata)
+    return mdata
 
 class METAlertHUSensor(Entity):
 
@@ -175,7 +149,9 @@ class METAlertHUSensor(Entity):
         self._region_id = region_id
         self._county_id = county_id
         self._state = None
-        self._mdata = []
+        self._mdata = {}
+        self._last_success = None
+        self._attr_available = False
         self._icon = DEFAULT_ICON
         self._session = async_get_clientsession(hass)
 
@@ -204,9 +180,20 @@ class METAlertHUSensor(Entity):
     async def async_update(self):
         dominant_value = 0
 
-        mdata = await async_get_mdata(self)
+        try:
+            self._mdata = await async_get_mdata(self)
+        except METAlertError as err:
+            # Do not report 0 here: that would mean that there are no alerts
+            keep = self._last_success is not None and \
+                   dt_util.utcnow() - self._last_success < KEEP_ON_FAILURE
+            if self._attr_available and not keep:
+                _LOGGER.warning("No alerts available: %s", err)
+            self._attr_available = keep
+            self._mdata = {**self._mdata, "successful_poll": "false"}
+            return self._state
 
-        self._mdata = mdata
+        self._last_success = dt_util.utcnow()
+        self._attr_available = True
         if 'alerts' in self._mdata:
             for item in self._mdata['alerts']:
                 val = item.get('level')
