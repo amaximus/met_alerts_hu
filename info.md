@@ -9,6 +9,9 @@ This custom component gathers regular and special meteo alerts from met.hu (vali
 The state of the sensor will be the highest current alert level. The name of the alert with highest alert level
 will also be added into a dedicated attribute.
 
+If met.hu cannot be reached, the sensor keeps the last known alerts for up to an hour and sets the `successful_poll`
+attribute to `false`. After that it becomes `unavailable`, so that an outage is not shown as level 0, meaning no alerts.
+
 The sensor will also report in attributes the values of all other meteo alerts and/or forecasts from next 12-24 hours, if there are any.
 
 #### Installation
@@ -53,7 +56,9 @@ The following example displays the dominant alert and makes use of the non-stand
 type: conditional
 conditions:
   - entity: sensor.met_alerts
-    state_not: '0'
+    state_not:
+      - '0'
+      - unavailable
 card:
   type: custom:button-card
   size: 30px
@@ -96,7 +101,9 @@ will allow only three alerts to be shown):
 type: conditional
 conditions:
   - entity: sensor.met_alerts
-    state_not: '0'
+    state_not:
+      - '0'
+      - unavailable
 card:
   type: custom:button-card
   size: 30px
